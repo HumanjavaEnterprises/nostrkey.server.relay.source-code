@@ -1,0 +1,26 @@
+{
+  "port": 7777,
+  "host": "0.0.0.0",
+  "databasePath": "./relay.sqlite",
+  "info": {
+    "name": "My private relay",
+    "description": "Private by default. Stored events need NIP-42 AUTH from an allowed pubkey. Ephemeral events pass through unstored. Profiles and relay lists are public.",
+    "pubkey": "",
+    "contact": ""
+  },
+  "relayHosts": ["localhost"],
+  "writers": [],
+  "limits": {
+    "maxMessageLength": 4096,
+    "maxContentLength": 4096,
+    "maxSubscriptions": 20,
+    "maxFilters": 10,
+    "maxFilterArrayItems": 256,
+    "maxEventTags": 2000,
+    "maxSubIdLength": 64,
+    "maxMessagesPerSecond": 30,
+    "eventsPerMinute": 60,
+    "reqsPerMinute": 30,
+    "publicWritesPerConnPerMinute": 10
+  }
+}
