@@ -25,7 +25,9 @@ export function relayInfo(config: RelayConfig): Record<string, unknown> {
     software: 'nostrkey-relay',
     version: VERSION,
     limitation: {
-      auth_required: true,
+      // NIP-11 means "AUTH before any action". Public kinds and ephemeral events need none here;
+      // storing anything else does, which restricted_writes says.
+      auth_required: false,
       payment_required: false,
       restricted_writes: true,
       // The defaults apply to every kind except ephemeral 22600, which may use the larger lane.

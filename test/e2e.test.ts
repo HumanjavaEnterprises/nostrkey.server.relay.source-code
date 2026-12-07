@@ -118,7 +118,7 @@ describe('end to end', () => {
     expect(res.headers.get('content-type')).toBe('application/nostr+json');
     const info = (await res.json()) as { supported_nips: number[]; limitation: { auth_required: boolean } };
     expect(info.supported_nips).toContain(42);
-    expect(info.limitation.auth_required).toBe(true);
+    expect(info.limitation.auth_required).toBe(false);
   });
 
   it('publish and fetch with AUTH, and nothing without it', async () => {
