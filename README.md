@@ -169,3 +169,10 @@ The relay this is derived from runs on a hosted serverless platform and is part 
 ## License
 
 MIT. See `LICENSE`.
+
+
+---
+
+## Support
+
+☕ If this project saved you time or taught you something, you can [buy me a coffee](https://buymeacoffee.com/vveerrgg). Built and shared freely by [@vveerrgg](https://github.com/vveerrgg).
