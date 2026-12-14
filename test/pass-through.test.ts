@@ -81,7 +81,7 @@ describe('a REQ served without AUTH and without storage', () => {
     expect(isPassThroughOnlyRequest([])).toBe(false);
     expect(isPassThroughOnlyRequest([{}])).toBe(false);
     expect(isPassThroughOnlyRequest([{ kinds: [2003, 1] }])).toBe(false);
-    expect(isPassThroughOnlyRequest([{ kinds: [2003] }, { authors: ['a'] }])).toBe(false);
+    expect(isPassThroughOnlyRequest([{ kinds: [2003] }, { authors: ['a'] } as { kinds?: number[] }])).toBe(false);
   });
 });
 
