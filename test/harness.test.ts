@@ -13,6 +13,7 @@ import {
   harnessDeliverableVia,
 } from '../src/harness.ts';
 import { DEFAULT_LIMITS, resolveConfig } from '../src/config.ts';
+import { PASS_THROUGH_MAX_MESSAGE } from '../src/pass-through.ts';
 import { relayInfo } from '../src/server.ts';
 import { processFilter } from '../src/relay.ts';
 import { getEventTreatment } from '../src/nip-16.ts';
@@ -30,8 +31,8 @@ describe('large ephemeral lane (kind 22600)', () => {
     expect(isHarnessKind('22600')).toBe(false);
   });
 
-  it('pre-parse ceiling is the lane frame size', () => {
-    expect(maxFrameSize()).toBe(HARNESS_MAX_MESSAGE);
+  it('pre-parse ceiling is the largest lane (harness or pass-through)', () => {
+    expect(maxFrameSize()).toBe(Math.max(HARNESS_MAX_MESSAGE, PASS_THROUGH_MAX_MESSAGE));
   });
 
   it('small frames pass for anything', () => {
