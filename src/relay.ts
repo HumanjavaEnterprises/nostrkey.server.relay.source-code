@@ -8,9 +8,12 @@
  * Access model, in order of how an EVENT is checked:
  *   1. ephemeral kinds (20000-29999, which includes NIP-46 kind 24133 and the
  *      kind 22600 lane): relayed to matching subscribers, never stored, no AUTH
- *   2. public kinds (0 profile, 10002 relay list): any pubkey may store its own,
+ *   2. pass-through kinds (torrents, data vending machine jobs, file metadata,
+ *      live chat, zap receipts; see pass-through.ts): shape-checked, relayed to
+ *      matching subscribers, never stored, no AUTH
+ *   3. public kinds (0 profile, 10002 relay list): any pubkey may store its own,
  *      no AUTH, after shape checks and a per-connection cap
- *   3. everything else: the connection must be authenticated (NIP-42) as a
+ *   4. everything else: the connection must be authenticated (NIP-42) as a
  *      writer, and the event must be signed by a writer
  */
 import { verifyEvent } from './crypto.ts';
@@ -27,6 +30,7 @@ import {
   maxContentForKind,
   maxFrameSize,
 } from './harness.ts';
+import { PASS_THROUGH_EVENTS_PER_CONN_PER_MIN, isPassThroughKind, isPassThroughOnlyRequest, passThroughEventError } from './pass-through.ts';
 import { filterError, log } from './validation.ts';
 import type { RelayConfig } from './config.ts';
 import type { Store } from './store.ts';
@@ -82,6 +86,7 @@ export class Relay {
   private eventLimiter: RateLimiter;
   private harnessLimiter = new RateLimiter(HARNESS_EVENTS_PER_MIN);
   private harnessConnLimiter = new RateLimiter(HARNESS_EVENTS_PER_MIN);
+  private passThroughConnLimiter = new RateLimiter(PASS_THROUGH_EVENTS_PER_CONN_PER_MIN);
   private reqLimiter: RateLimiter;
   private publicConnLimiter: RateLimiter;
 
@@ -128,7 +133,7 @@ export class Relay {
 
   /** Periodic housekeeping: drop idle rate-limit buckets and expired events. */
   maintain(): void {
-    for (const l of [this.eventLimiter, this.harnessLimiter, this.harnessConnLimiter, this.reqLimiter, this.publicConnLimiter]) l.cleanup();
+    for (const l of [this.eventLimiter, this.harnessLimiter, this.harnessConnLimiter, this.passThroughConnLimiter, this.reqLimiter, this.publicConnLimiter]) l.cleanup();
     const removed = this.store.deleteExpired(Math.floor(Date.now() / 1000));
     log('info', 'maintenance', { ...this.stats(), expiredRemoved: removed });
   }
@@ -168,7 +173,7 @@ export class Relay {
       return;
     }
 
-    // Only a kind 22600 EVENT may use the large frame lane.
+    // Only a kind 22600 or pass-through EVENT may use a large frame lane.
     if (!frameWithinLimit(byteLength, parsed, limits.maxMessageLength)) {
       this.send(conn, ['NOTICE', 'error: message too large']);
       return;
@@ -245,7 +250,23 @@ export class Relay {
       return;
     }
 
-    // 2. Public kinds: anyone stores their own, after shape checks and a per-connection cap.
+    // 2. Pass-through kinds: shape-checked, relayed, never stored, no AUTH.
+    if (isPassThroughKind(event.kind)) {
+      const shapeErr = passThroughEventError(event);
+      if (shapeErr) {
+        this.send(conn, ['OK', event.id, false, shapeErr]);
+        return;
+      }
+      if (!this.passThroughConnLimiter.allow(state.id) || !this.eventLimiter.allow(event.pubkey)) {
+        this.send(conn, ['OK', event.id, false, 'rate-limited: slow down']);
+        return;
+      }
+      this.broadcast(event);
+      this.send(conn, ['OK', event.id, true, 'passed through: not stored']);
+      return;
+    }
+
+    // 3. Public kinds: anyone stores their own, after shape checks and a per-connection cap.
     const isPublic = isPublicKind(event.kind);
     if (isPublic) {
       const shapeErr = publicEventError(event);
@@ -258,7 +279,7 @@ export class Relay {
         return;
       }
     } else {
-      // 3. Everything else: authenticated writer, signing as a writer.
+      // 4. Everything else: authenticated writer, signing as a writer.
       if (!state.auth.pubkey) {
         this.send(conn, ['OK', event.id, false, 'auth-required: please authenticate (NIP-42)']);
         if (state.auth.challenge) this.send(conn, ['AUTH', state.auth.challenge]);
@@ -345,8 +366,11 @@ export class Relay {
       return;
     }
 
-    // Ephemeral-only subscriptions (NIP-46): no AUTH, nothing stored to send back.
-    if (filters.length > 0 && filters.every(f => isEphemeralOnlyFilter(f.kinds))) {
+    // Ephemeral and pass-through subscriptions: no AUTH, nothing stored to send back.
+    if (
+      (filters.length > 0 && filters.every(f => isEphemeralOnlyFilter(f.kinds)))
+      || isPassThroughOnlyRequest(filters as unknown as Array<{ kinds?: number[] }>)
+    ) {
       state.subs.set(subId, { id: subId, filters, processedFilters: filters.map(processFilter) });
       this.send(conn, ['EOSE', subId]);
       return;
@@ -386,9 +410,9 @@ export class Relay {
 
   private broadcast(event: NostrEvent): void {
     const harness = isHarnessKind(event.kind);
-    const ephemeral = isEphemeralKind(event.kind);
+    const ephemeral = isEphemeralKind(event.kind) || isPassThroughKind(event.kind);
     for (const [conn, state] of this.conns) {
-      // Stored kinds go only to connections allowed to read them.
+      // Stored kinds go only to connections allowed to read them; relayed-only kinds go to anyone subscribed.
       if (!ephemeral && !canReadStored(state.auth.pubkey, this.writers, event.kind, PUBLIC_KINDS)) continue;
       for (const [subId, sub] of state.subs) {
         const matched = sub.processedFilters.some(

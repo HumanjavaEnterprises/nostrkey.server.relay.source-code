@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { matchFilter, matchFilters, buildFilterQuery } from '../src/filters.ts';
+import { matchFilter, matchFilters, buildFilterQueries, mergeRows } from '../src/filters.ts';
 import type { NostrEvent, NostrFilter } from '../src/types.ts';
 
 function makeEvent(overrides: Partial<NostrEvent> = {}): NostrEvent {
@@ -102,64 +102,54 @@ describe('matchFilters', () => {
   });
 });
 
-describe('buildFilterQuery', () => {
-  it('returns no-match query for empty filters', () => {
-    const { sql } = buildFilterQuery([]);
-    expect(sql).toContain('WHERE 0');
+// One filter, one statement.
+const one = (f: NostrFilter) => buildFilterQueries([f])[0];
+
+describe('buildFilterQueries', () => {
+  it('returns no statement for no filters', () => {
+    expect(buildFilterQueries([])).toEqual([]);
   });
 
-  it('builds query with ids filter', () => {
-    const { sql, params } = buildFilterQuery([{ ids: ['a'.repeat(64)] }]);
-    expect(sql).toContain('id IN (?)');
-    expect(params).toContain('a'.repeat(64));
+  it('passes each list as one JSON parameter', () => {
+    const ids = ['a'.repeat(64), 'b'.repeat(64)];
+    const { sql, params } = one({ ids, authors: ['c'.repeat(64)], kinds: [1, 2] });
+    expect(sql).toContain('id IN (SELECT value FROM json_each(?))');
+    expect(sql).toContain('pubkey IN (SELECT value FROM json_each(?))');
+    expect(sql).toContain('kind IN (SELECT value FROM json_each(?))');
+    expect(params.slice(0, 3)).toEqual([JSON.stringify(ids), JSON.stringify(['c'.repeat(64)]), '[1,2]']);
   });
 
-  it('builds query with authors filter', () => {
-    const { sql, params } = buildFilterQuery([{ authors: ['b'.repeat(64)] }]);
-    expect(sql).toContain('pubkey IN (?)');
-    expect(params).toContain('b'.repeat(64));
-  });
-
-  it('builds query with kinds filter', () => {
-    const { sql, params } = buildFilterQuery([{ kinds: [1, 2] }]);
-    expect(sql).toContain('kind IN (?,?)');
-    expect(params).toContain(1);
-    expect(params).toContain(2);
-  });
-
-  it('builds query with since/until', () => {
-    const { sql, params } = buildFilterQuery([{ since: 100, until: 200 }]);
+  it('builds since/until', () => {
+    const { sql, params } = one({ since: 100, until: 200 });
     expect(sql).toContain('created_at >= ?');
     expect(sql).toContain('created_at <= ?');
-    expect(params).toContain(100);
-    expect(params).toContain(200);
+    expect(params.slice(0, 2)).toEqual([100, 200]);
   });
 
-  it('builds query with tag filter using json_each', () => {
-    const { sql, params } = buildFilterQuery([{ '#e': ['x'.repeat(64)] }]);
-    expect(sql).toContain('json_each');
-    expect(sql).toContain('json_extract');
-    expect(params).toContain('e');
-    expect(params).toContain('x'.repeat(64));
+  it('caps the limit', () => {
+    expect(one({ kinds: [1] }).sql).toContain('LIMIT 500');
+    expect(one({ kinds: [1], limit: 10 }).sql).toContain('LIMIT 10');
+    expect(one({ kinds: [1], limit: 10_000 }).sql).toContain('LIMIT 500');
   });
 
-  it('includes expiry check', () => {
-    const { sql } = buildFilterQuery([{ kinds: [1] }]);
-    expect(sql).toContain('expires_at');
+  it('a tag key that is not one letter or digit matches nothing', () => {
+    expect(one({ ["#'"]: ['x'] } as NostrFilter).sql).toContain(' 0 AND');
   });
 
-  it('applies default limit', () => {
-    const { sql } = buildFilterQuery([{ kinds: [1] }]);
-    expect(sql).toContain('LIMIT 500');
-  });
-
-  it('respects custom limit', () => {
-    const { sql } = buildFilterQuery([{ kinds: [1], limit: 10 }]);
-    expect(sql).toContain('LIMIT 10');
-  });
-
-  it('unions multiple filters', () => {
-    const { sql } = buildFilterQuery([{ kinds: [1] }, { kinds: [2] }]);
-    expect(sql).toContain('UNION');
+  it('stays under the 100 parameters D1 allows, whatever the request holds', () => {
+    const many = (n: number, c: string) => Array.from({ length: n }, (_, i) => c.repeat(63) + (i % 10));
+    const filter: NostrFilter = { ids: many(256, 'a'), authors: many(256, 'b'), kinds: Array.from({ length: 256 }, (_, i) => i), since: 1, until: 2 };
+    for (const c of 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') (filter as Record<string, unknown>)[`#${c}`] = many(256, 'e');
+    const queries = buildFilterQueries(Array.from({ length: 10 }, () => filter));
+    expect(queries).toHaveLength(10);
+    for (const q of queries) expect(q.params.length).toBeLessThanOrEqual(100);
   });
 });
+
+describe('mergeRows', () => {
+  it('keeps each event once, newest first', () => {
+    const row = (id: string, created_at: number) => ({ id, created_at });
+    expect(mergeRows([[row('a', 1), row('b', 3)], [row('b', 3), row('c', 2)]]).map(r => r.id)).toEqual(['b', 'c', 'a']);
+  });
+});
+

@@ -8,6 +8,7 @@
  * Only this kind gets the larger limits. Every other kind keeps the defaults.
  */
 import { DEFAULT_LIMITS } from './config.ts';
+import { PASS_THROUGH_MAX_MESSAGE, passThroughLimits } from './pass-through.ts';
 import type { ProcessedFilter } from './types.ts';
 
 export const HARNESS_STREAM_KIND = 22600;
@@ -18,7 +19,7 @@ export const HARNESS_MAX_P_PER_FILTER = 4;
 
 /** Largest frame the socket may accept before parsing. */
 export function maxFrameSize(maxMessage: number = DEFAULT_LIMITS.maxMessageLength): number {
-  return Math.max(maxMessage, HARNESS_MAX_MESSAGE);
+  return Math.max(maxMessage, HARNESS_MAX_MESSAGE, PASS_THROUGH_MAX_MESSAGE);
 }
 
 export function isHarnessKind(kind: unknown): boolean {
@@ -27,7 +28,7 @@ export function isHarnessKind(kind: unknown): boolean {
 
 /**
  * After parsing: is this frame within the limit for what it carries?
- * Only an EVENT of kind 22600 may use the large lane.
+ * Only an EVENT of kind 22600 or a pass-through kind may use a large lane.
  */
 export function frameWithinLimit(
   rawLength: number,
@@ -35,10 +36,12 @@ export function frameWithinLimit(
   maxMessage: number = DEFAULT_LIMITS.maxMessageLength,
 ): boolean {
   if (rawLength <= maxMessage) return true;
-  if (rawLength > HARNESS_MAX_MESSAGE) return false;
   if (parsed[0] !== 'EVENT') return false;
   const ev = parsed[1] as { kind?: unknown } | null;
-  return !!ev && typeof ev === 'object' && isHarnessKind(ev.kind);
+  if (!ev || typeof ev !== 'object') return false;
+  if (isHarnessKind(ev.kind)) return rawLength <= HARNESS_MAX_MESSAGE;
+  const lane = passThroughLimits(ev.kind);
+  return !!lane && rawLength <= lane.frame;
 }
 
 /** Per-minute event budget for an ephemeral kind. */
@@ -75,5 +78,7 @@ export function harnessDeliverableVia(filter: Pick<ProcessedFilter, 'tags'>): bo
 }
 
 export function maxContentForKind(kind: number, defaultMax: number = DEFAULT_LIMITS.maxContentLength): number {
-  return isHarnessKind(kind) ? HARNESS_MAX_CONTENT : defaultMax;
+  if (isHarnessKind(kind)) return HARNESS_MAX_CONTENT;
+  const lane = passThroughLimits(kind);
+  return lane ? lane.content : defaultMax;
 }

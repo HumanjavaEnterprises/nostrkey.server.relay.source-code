@@ -6,7 +6,7 @@
  * SqliteStore uses Node's built-in node:sqlite, so there is nothing to install.
  */
 import { DatabaseSync } from 'node:sqlite';
-import { buildFilterQuery } from './filters.ts';
+import { buildFilterQueries, mergeRows } from './filters.ts';
 import type { EventTreatment } from './nip-16.ts';
 import type { NostrEvent, NostrFilter } from './types.ts';
 
@@ -114,8 +114,8 @@ export class SqliteStore implements Store {
   }
 
   query(filters: NostrFilter[]): StoredEvent[] {
-    const { sql, params } = buildFilterQuery(filters);
-    const rows = this.db.prepare(sql).all(...(params as Array<string | number>)) as unknown as Row[];
+    const rows = mergeRows(buildFilterQueries(filters).map(q =>
+      this.db.prepare(q.sql).all(...(q.params as Array<string | number>)) as unknown as Row[]));
     return rows.map(r => ({ ...r, tags: JSON.parse(r.tags) as string[][] }));
   }
 

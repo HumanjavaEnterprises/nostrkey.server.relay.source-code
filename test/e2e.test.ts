@@ -184,6 +184,38 @@ describe('end to end', () => {
     w.close();
   });
 
+  it('passes a large torrent listing through live from any key, and never stores it', async () => {
+    const listener = await Client.connect();
+    const sender = await Client.connect();
+    const { end } = await listener.req('torrents', { kinds: [2003, 2004, 2005], '#t': ['ai'] });
+    expect(end[0]).toBe('EOSE');
+
+    const files = Array.from({ length: 300 }, (_, i) => ['file', `model-${i}.safetensors`, String(1e9 + i)]);
+    const listing = sign(stranger.sk, { kind: 2003, content: 'a model', tags: [['title', 'm'], ['x', 'a'.repeat(40)], ['t', 'ai'], ...files] });
+    expect(JSON.stringify(['EVENT', listing]).length).toBeGreaterThan(4096);
+    expect(await sender.publish(listing)).toEqual(['OK', listing.id, true, 'passed through: not stored']);
+    const live = await listener.next(m => m[0] === 'EVENT' && m[1] === 'torrents');
+    expect((live[2] as NostrEvent).id).toBe(listing.id);
+
+    const w = await Client.connect();
+    await w.auth(writer.sk);
+    expect((await w.req('later', { ids: [listing.id] })).events).toHaveLength(0);
+    listener.close();
+    sender.close();
+    w.close();
+  });
+
+  it('passes data vending machine jobs and zap receipts through, and refuses malformed ones', async () => {
+    const c = await Client.connect();
+    const job = sign(stranger.sk, { kind: 5050, tags: [['i', 'summarize this', 'text']] });
+    expect((await c.publish(job))[2]).toBe(true);
+    expect((await c.publish(sign(stranger.sk, { kind: 6050, content: 'x'.repeat(20000), tags: [['e', job.id]] })))[2]).toBe(true);
+    expect((await c.publish(sign(stranger.sk, { kind: 6050, content: 'orphan' })))[3]).toMatch(/^invalid:/);
+    expect((await c.publish(sign(stranger.sk, { kind: 9735, tags: [['bolt11', 'lnbc1'], ['description', '{}'], ['p', writer.pk]] })))[2]).toBe(true);
+    expect((await c.publish(sign(stranger.sk, { kind: 2003, tags: [['title', 'no hash']] })))[3]).toMatch(/^invalid:/);
+    c.close();
+  });
+
   it('keeps only the newest replaceable event', async () => {
     const c = await Client.connect();
     const now = Math.floor(Date.now() / 1000);
